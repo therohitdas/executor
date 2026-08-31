@@ -550,6 +550,23 @@ export interface InvokeToolInput<TStore = unknown> {
   readonly invokeOptions?: InvokeOptions;
 }
 
+/**
+ * Cross-cutting guard that runs immediately before a dynamic integration tool
+ * reaches its provider. Unlike a tool policy, this hook is invocation-only: it
+ * never runs while listing or describing tools. That makes it the appropriate
+ * seam for access grants, quotas, and rate limits which must not be consumed by
+ * catalog reads.
+ *
+ * The resolved credential is deliberately omitted. Guards can authorize the
+ * actor and tool address without gaining access to upstream secrets.
+ */
+export interface BeforeToolInvocationInput<TStore = unknown> {
+  readonly ctx: PluginCtx<TStore>;
+  readonly address: ToolAddress;
+  readonly toolRow: ToolInvocationRow;
+  readonly args: unknown;
+}
+
 /** Input for `validateToolArgs` — no credential/elicit: validation runs
  *  before approval enforcement and credential resolution, so it must depend
  *  on nothing but the tool row and the caller's args. */
@@ -732,6 +749,15 @@ export interface PluginSpec<
   /** Invoke a dynamic tool. Called when the static-handler map doesn't have the
    *  address. The plugin applies `input.credential` to the outbound request. */
   readonly invokeTool?: (input: InvokeToolInput<TStore>) => Effect.Effect<unknown, unknown>;
+
+  /**
+   * Run before every dynamic provider invocation, after policy/approval and
+   * credential resolution but before any upstream request. Multiple plugin
+   * guards compose in plugin order; any failure stops the call.
+   */
+  readonly beforeToolInvocation?: (
+    input: BeforeToolInvocationInput<TStore>,
+  ) => Effect.Effect<void, unknown>;
 
   /** Validate a dynamic tool's args before the executor enforces approval,
    *  so a call guaranteed to fail is rejected instead of pausing for an

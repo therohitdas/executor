@@ -28,6 +28,8 @@ client.
   set of tools.
 - **Governed by policy.** Each tool is allowed, gated behind approval, or
   blocked, with sensible defaults derived from the spec.
+- **Shared safely.** Workspace toolkits can be limited to named groups, with
+  per-member call limits that protect shared upstream accounts.
 - **Run it your way.** Local CLI, a desktop app, hosted Executor Cloud, or
   self-hosted on Docker or Cloudflare. Same functionality, different packaging.
 
@@ -38,7 +40,10 @@ client.
    of that integration. An integration can have many connections.
 3. **Set policies**: decide whether each tool is always allowed, needs
    approval, or is blocked.
-4. **Point your agents at Executor** over MCP. They all share the same catalog.
+4. **Share a toolkit** with the workspace or selected groups, optionally adding
+   per-member minute, day, and month limits.
+5. **Point your agents at Executor** over MCP. They receive only the tools their
+   signed-in member can use.
 
 See [Concepts](https://executor.sh/docs/concepts/integrations) for the full model.
 

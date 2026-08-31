@@ -1,0 +1,51 @@
+---
+title: Toolkits
+description: "Bundle connected tools behind one MCP endpoint, then control who can use them and how often."
+---
+
+A **toolkit** is a named collection of connected tools with its own MCP endpoint.
+Use one when an agent needs a focused set of capabilities instead of your entire
+Executor catalog.
+
+## Personal and workspace toolkits
+
+A personal toolkit belongs to one member. A workspace toolkit can use
+workspace-owned connections, including an account authenticated once by an
+administrator. Members who use the toolkit can call those tools without seeing
+or copying the underlying credential.
+
+Workspace toolkits are available to the whole workspace by default. Open the
+toolkit and choose **Access** to restrict one to named groups.
+
+## Group access
+
+Create a group, choose its workspace members, then grant that group access to a
+workspace toolkit. The first grant changes the toolkit from **Workspace** to
+**Restricted**. A member outside every granted group cannot discover or call its
+tools through the toolkit MCP endpoint.
+
+You can grant more than one group. Removing the last grant returns the toolkit
+to workspace-wide access, so the UI always makes that transition explicit.
+
+## Usage limits
+
+Each group grant can set calls per minute, day, and month. Leave a field empty
+for no limit in that window. Limits are enforced per member immediately before
+Executor starts an upstream tool call, so catalog browsing does not consume
+quota and a blocked call does not reach the connected service.
+
+If a member belongs to multiple granted groups, the most restrictive configured
+limit wins. Minute, day, and month windows reset on UTC boundaries. The Access
+screen shows each granted member's current daily usage.
+
+<Note>
+  Limits protect a shared connection from one member exhausting it. They do not replace the upstream
+  provider's own limits, billing controls, or abuse rules.
+</Note>
+
+## How the controls combine
+
+Access answers **who may use the toolkit**. Policies answer **which tool calls
+are approved, require confirmation, or are blocked**. Usage limits answer **how
+often each permitted member may call**. Executor checks all three before handing
+the request to the integration.

@@ -1,9 +1,17 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState, type RefObject } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/unstable/reactivity/Atom";
 import * as AsyncResult from "effect/unstable/reactivity/AsyncResult";
-import { ArrowLeftIcon, BoxIcon, PlugIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  BoxIcon,
+  PlugIcon,
+  PlusIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+} from "lucide-react";
 import {
   createPluginAtomClient,
   useIntegrationPlugins,
@@ -66,6 +74,7 @@ import {
   type ToolkitPolicyResponse,
   type ToolkitResponse,
 } from "./shared";
+import { ToolkitAccessDialog } from "./access-dialog";
 
 const ToolkitsClient = createPluginAtomClient(ToolkitsApi, {
   baseUrl: getExecutorApiBaseUrl,
@@ -76,12 +85,13 @@ const ToolkitsClient = createPluginAtomClient(ToolkitsApi, {
 const toolkitWriteKeys = [
   ReactivityKey.connections,
   ReactivityKey.policies,
+  ReactivityKey.toolkitAccess,
   ReactivityKey.tools,
 ] as const;
 
 const toolkitsAtom = ToolkitsClient.query("toolkits", "list", {
   timeToLive: "30 seconds",
-  reactivityKeys: [ReactivityKey.policies],
+  reactivityKeys: [ReactivityKey.policies, ReactivityKey.toolkitAccess],
 });
 
 const toolkitPoliciesAtom = Atom.family((toolkitId: string) =>
@@ -499,9 +509,20 @@ function ToolkitTile(props: { showOwnerLabels: boolean; toolkit: ToolkitResponse
           <Skeleton className="size-9 shrink-0 rounded-md" />
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-foreground">{toolkit.name}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="truncate text-sm font-semibold text-foreground">{toolkit.name}</div>
+            {toolkit.accessMode === "restricted" ? (
+              <Badge variant="outline" className="shrink-0 text-[10px]">
+                Restricted
+              </Badge>
+            ) : null}
+          </div>
           <div className="mt-1 truncate text-xs text-muted-foreground">
-            {tileDataReady ? connectionCountLabel(configuredConnections.length) : "Loading"}
+            {!toolkit.canUse
+              ? "You do not have access"
+              : tileDataReady
+                ? connectionCountLabel(configuredConnections.length)
+                : "Loading"}
           </div>
         </div>
       </div>
@@ -947,9 +968,11 @@ function AddConnectionDialog(props: {
 
 function ToolkitHeader(props: {
   toolkit: ToolkitResponse;
+  accessTriggerRef: RefObject<HTMLButtonElement | null>;
   showOwnerLabels: boolean;
   mcpUrl: string;
   onBack: () => void;
+  onManageAccess: () => void;
   onManageConnections: () => void;
   onRemove: () => void;
 }) {
@@ -974,6 +997,11 @@ function ToolkitHeader(props: {
                 {ownerLabel(props.toolkit.owner)}
               </Badge>
             ) : null}
+            {props.toolkit.accessMode === "restricted" ? (
+              <Badge variant="secondary" className="text-[10px]">
+                Restricted
+              </Badge>
+            ) : null}
           </div>
           <div className="mt-2 flex max-w-3xl min-w-0 items-center gap-2 rounded-md bg-muted/20 px-2 py-1 text-xs text-muted-foreground ring-1 ring-border/40">
             <span className="shrink-0 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/70">
@@ -986,6 +1014,20 @@ function ToolkitHeader(props: {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1 pt-0.5">
+          {props.toolkit.owner === "org" ? (
+            <Button
+              ref={props.accessTriggerRef}
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Manage toolkit access and usage limits"
+              onClick={props.onManageAccess}
+              className="h-8 text-muted-foreground hover:text-foreground"
+            >
+              <ShieldCheckIcon className="size-3.5" />
+              Access
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="ghost"
@@ -1048,6 +1090,8 @@ function ToolkitWorkspace(props: {
   onClearPolicy: (pattern: string) => Promise<void> | void;
 }) {
   const [addOpen, setAddOpen] = useState(false);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const accessTriggerRef = useRef<HTMLButtonElement>(null);
   const [selectedToolId, setSelectedToolId] = useState<string | null>(null);
   const visibleTools = useMemo(
     () => props.tools.filter((tool) => toolCanAppearInToolkit(props.toolkit, tool)),
@@ -1127,9 +1171,11 @@ function ToolkitWorkspace(props: {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ToolkitHeader
         toolkit={props.toolkit}
+        accessTriggerRef={accessTriggerRef}
         showOwnerLabels={props.showOwnerLabels}
         mcpUrl={props.mcpUrl}
         onBack={props.onBack}
+        onManageAccess={() => setAccessOpen(true)}
         onManageConnections={() => setAddOpen(true)}
         onRemove={props.onRemoveToolkit}
       />
@@ -1177,6 +1223,14 @@ function ToolkitWorkspace(props: {
         }}
         onRemoveConnection={props.onRemoveConnection}
       />
+      {props.toolkit.owner === "org" ? (
+        <ToolkitAccessDialog
+          toolkit={props.toolkit}
+          open={accessOpen}
+          onOpenChange={setAccessOpen}
+          onReturnFocus={() => accessTriggerRef.current?.focus()}
+        />
+      ) : null}
     </div>
   );
 }

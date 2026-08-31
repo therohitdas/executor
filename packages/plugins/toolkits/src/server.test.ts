@@ -199,4 +199,91 @@ describe("toolkitsPlugin", () => {
       ).toContain("google_docs.org.* approve");
     }),
   );
+
+  it.effect("restricts a workspace toolkit to group members and enforces call limits", () =>
+    Effect.gen(function* () {
+      const executor = yield* makeTestExecutor({
+        plugins: [toolkitsPlugin()] as const,
+      });
+
+      const toolkit = yield* executor.toolkits.create({
+        owner: "org",
+        name: "Support Operations",
+      });
+      const group = yield* executor.toolkits.createGroup({
+        name: "Support",
+        memberIds: ["test-subject"],
+      });
+      const grant = yield* executor.toolkits.createGrant(toolkit.id, {
+        groupId: group.id,
+        callsPerMinute: 10,
+        callsPerDay: 2,
+        callsPerMonth: 50,
+      });
+
+      const listed = yield* executor.toolkits.list();
+      expect(listed.find((row) => row.id === toolkit.id)).toMatchObject({
+        accessMode: "restricted",
+        canUse: true,
+      });
+
+      yield* executor.toolkits.authorizeAndConsume(toolkit.slug);
+      yield* executor.toolkits.authorizeAndConsume(toolkit.slug);
+      const blocked = yield* Effect.result(executor.toolkits.authorizeAndConsume(toolkit.slug));
+      expect(Result.isFailure(blocked)).toBe(true);
+      if (!Result.isFailure(blocked)) return;
+      expect(Predicate.isTagged("ToolkitInvocationDeniedError")(blocked.failure)).toBe(true);
+      expect((blocked.failure as { readonly reason?: string }).reason).toBe("daily_limit");
+
+      expect(yield* executor.toolkits.listUsage(toolkit.id)).toEqual([
+        {
+          subjectId: "test-subject",
+          minuteCount: 2,
+          dailyCount: 2,
+          monthlyCount: 2,
+        },
+      ]);
+
+      yield* executor.toolkits.updateGroup(group.id, { memberIds: ["someone-else"] });
+      const denied = yield* Effect.result(executor.toolkits.authorizeAndConsume(toolkit.slug));
+      expect(Result.isFailure(denied)).toBe(true);
+      if (!Result.isFailure(denied)) return;
+      expect((denied.failure as { readonly reason?: string }).reason).toBe("access");
+
+      yield* executor.toolkits.removeGrant(toolkit.id, grant.id);
+      yield* executor.toolkits.authorizeAndConsume(toolkit.slug);
+    }),
+  );
+
+  it.effect("uses the most restrictive limit across a member's granted groups", () =>
+    Effect.gen(function* () {
+      const executor = yield* makeTestExecutor({
+        plugins: [toolkitsPlugin()] as const,
+      });
+      const toolkit = yield* executor.toolkits.create({ owner: "org", name: "Shared Ops" });
+      const primary = yield* executor.toolkits.createGroup({
+        name: "Primary",
+        memberIds: ["test-subject"],
+      });
+      const overflow = yield* executor.toolkits.createGroup({
+        name: "Overflow",
+        memberIds: ["test-subject"],
+      });
+      yield* executor.toolkits.createGrant(toolkit.id, {
+        groupId: primary.id,
+        callsPerDay: 3,
+      });
+      yield* executor.toolkits.createGrant(toolkit.id, {
+        groupId: overflow.id,
+        callsPerDay: 1,
+      });
+
+      yield* executor.toolkits.authorizeAndConsume(toolkit.slug);
+      const denied = yield* Effect.result(executor.toolkits.authorizeAndConsume(toolkit.slug));
+      expect(Result.isFailure(denied)).toBe(true);
+      if (!Result.isFailure(denied)) return;
+      expect(Predicate.isTagged("ToolkitInvocationDeniedError")(denied.failure)).toBe(true);
+      expect(denied.failure).toMatchObject({ reason: "daily_limit", limit: 1 });
+    }),
+  );
 });

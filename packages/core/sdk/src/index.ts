@@ -392,6 +392,7 @@ export {
   type StaticToolInput,
   type ConfigureIntegrationHandlerInput,
   type InvokeToolInput,
+  type BeforeToolInvocationInput,
   type ValidateToolArgsInput,
   type ConnectionLifecycleInput,
   type IntegrationConfigureDecl,

@@ -180,6 +180,13 @@ added agent can reach (a background firewall-monitor agent gets _only_ a monitor
 update-firewall tool, and nothing that builds). **`toolkits.list` feeds a consent screen** — the
 grantable slices an agent or OAuth flow requests. Single-player keeps toolkits too.
 
+Workspace toolkits can also carry **audience grants** without taking on policy semantics. A grant
+maps a named group of member principals to the toolkit and may add per-member minute, day, and
+month call ceilings. The first grant changes a workspace-wide toolkit into a restricted one;
+members outside every granted group fail closed. Multiple matching grants compose using the most
+restrictive configured limit, and quota is consumed only at the execution boundary immediately
+before the upstream call. This keeps audience, policy, and runtime accounting as separate checks.
+
 ## Authorization & capabilities
 
 One model over a **typed capability namespace**, three layers kept apart: **grants** (positive

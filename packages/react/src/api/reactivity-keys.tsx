@@ -26,6 +26,8 @@ export const ReactivityKey = {
   /** Credential-provider discovery. */
   providers: "providers",
   policies: "policies",
+  /** Toolkit groups, access grants, usage counters, and restricted visibility. */
+  toolkitAccess: "toolkit-access",
   /** Saved generative-UI artifacts. */
   artifacts: "artifacts",
   /** Registered OAuth clients (apps). */

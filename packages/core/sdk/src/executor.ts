@@ -6010,6 +6010,24 @@ export const createExecutor = <const TPlugins extends readonly AnyPlugin[] = rea
             );
           };
 
+          // Cross-cutting invocation guards run only after the call has passed
+          // policy/approval and its credential has resolved, but before a
+          // provider sees a request. Catalog reads never enter this path, so a
+          // quota guard cannot burn allowance merely because an agent listed or
+          // described a tool. The credential itself is intentionally absent
+          // from the hook input.
+          for (const guardRuntime of runtimes.values()) {
+            if (!guardRuntime.plugin.beforeToolInvocation) continue;
+            yield* guardRuntime.plugin
+              .beforeToolInvocation({
+                ctx: guardRuntime.ctx,
+                address,
+                toolRow: row,
+                args,
+              })
+              .pipe(wrapInvocationError);
+          }
+
           const first = yield* invokeWith(values);
           // Reactive refresh. `expires_at` is only ever the AS's ADVERTISED
           // lifetime; the upstream rejecting the token is the authoritative word

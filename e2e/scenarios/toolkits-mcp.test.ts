@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 import { expect } from "@effect/vitest";
 import { Effect } from "effect";
+import { AccountHttpApi } from "@executor-js/api";
 import { composePluginApi } from "@executor-js/api/server";
 import { openApiHttpPlugin } from "@executor-js/plugin-openapi/api";
 import { toolkitsPlugin } from "@executor-js/plugin-toolkits/server";
@@ -63,10 +64,16 @@ const closeServer = (server: Server): Promise<void> =>
 const servePingApi = Effect.acquireRelease(
   Effect.promise(
     () =>
-      new Promise<{ readonly url: string; readonly server: Server }>((resolve) => {
+      new Promise<{
+        readonly url: string;
+        readonly server: Server;
+        readonly requestCount: () => number;
+      }>((resolve) => {
+        let requests = 0;
         const server = createServer((request, response) => {
           const url = new URL(request.url ?? "/", "http://127.0.0.1");
           if (request.method === "GET" && url.pathname.startsWith("/ping/")) {
+            requests += 1;
             response.writeHead(200, { "content-type": "application/json" });
             response.end(
               JSON.stringify({
@@ -81,11 +88,131 @@ const servePingApi = Effect.acquireRelease(
         });
         server.listen(0, "127.0.0.1", () => {
           const address = server.address() as AddressInfo;
-          resolve({ url: `http://127.0.0.1:${address.port}`, server });
+          resolve({
+            url: `http://127.0.0.1:${address.port}`,
+            server,
+            requestCount: () => requests,
+          });
         });
       }),
   ),
   ({ server }) => Effect.promise(() => closeServer(server)).pipe(Effect.ignore),
+);
+
+scenario(
+  "Toolkits · group grants enforce per-member quotas before the upstream call",
+  { timeout: 240_000 },
+  Effect.scoped(
+    Effect.gen(function* () {
+      const target = yield* Target;
+      const mcp = yield* Mcp;
+      const { client: makeClient } = yield* Api;
+      const upstream = yield* servePingApi;
+      const identity = yield* target.newIdentity();
+      const client = yield* makeClient(api, identity);
+      const accountClient = yield* makeClient(AccountHttpApi, identity);
+      const integration = unique("quota_ping");
+      const toolkitName = unique("quota-kit");
+      const groupName = unique("quota-group");
+
+      yield* Effect.gen(function* () {
+        yield* client.openapi.addSpec({
+          payload: {
+            spec: { kind: "blob", value: pingSpec(upstream.url) },
+            slug: IntegrationSlug.make(integration),
+            baseUrl: upstream.url,
+            authenticationTemplate: [
+              {
+                slug: "apiKey",
+                type: "apiKey",
+                headers: { "x-e2e-token": [{ type: "variable", name: "token" }] },
+              },
+            ],
+          },
+        });
+        yield* client.connections.create({
+          payload: {
+            owner: "org",
+            name: ConnectionName.make("main"),
+            integration: IntegrationSlug.make(integration),
+            template: AuthTemplateSlug.make("apiKey"),
+            value: "unused-token",
+          },
+        });
+        const toolkit = yield* client.toolkits.create({
+          payload: { owner: "org", name: toolkitName },
+        });
+        yield* client.toolkits.createConnection({
+          params: { toolkitId: toolkit.id },
+          payload: { pattern: connectionPattern(integration, "org", "main") },
+        });
+        const { members } = yield* accountClient.account.listMembers();
+        const currentMember = members.find((member) => member.isCurrentUser);
+        expect(
+          currentMember,
+          "the signed-in member is present in the workspace directory",
+        ).toBeDefined();
+        if (!currentMember) return;
+        const group = yield* client.toolkits.createGroup({
+          payload: { name: groupName, memberIds: [currentMember.userId] },
+        });
+        yield* client.toolkits.createGrant({
+          params: { toolkitId: toolkit.id },
+          payload: { groupId: group.id, callsPerDay: 1 },
+        });
+
+        const session = mcp.session(identity, {
+          url: toolkitUrl(target.baseUrl, toolkit.slug),
+        });
+        const first = yield* executeJson(
+          session,
+          callPingCode({ integration, owner: "org", connection: "main", id: "first" }),
+        );
+        assertCallOk(first, "first granted call");
+        expect(upstream.requestCount(), "the first call reached the provider").toBe(1);
+
+        const second = yield* executeJson(
+          session,
+          callPingCode({ integration, owner: "org", connection: "main", id: "second" }),
+        );
+        expect(second.ok, `second call is denied: ${JSON.stringify(second)}`).toBe(false);
+        expect(JSON.stringify(second.data)).toContain("Daily call limit reached");
+        expect(upstream.requestCount(), "the denied call never reached the provider").toBe(1);
+
+        const { usage } = yield* client.toolkits.listUsage({
+          params: { toolkitId: toolkit.id },
+        });
+        expect(usage.find((row) => row.subjectId === currentMember.userId)?.dailyCount).toBe(1);
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            const toolkits = yield* client.toolkits.list();
+            yield* Effect.forEach(
+              toolkits.toolkits.filter((toolkit) => toolkit.name === toolkitName),
+              (toolkit) => client.toolkits.remove({ params: { toolkitId: toolkit.id } }),
+              { discard: true },
+            );
+            const groups = yield* client.toolkits.listGroups();
+            yield* Effect.forEach(
+              groups.groups.filter((group) => group.name === groupName),
+              (group) => client.toolkits.removeGroup({ params: { groupId: group.id } }),
+              { discard: true },
+            );
+            yield* client.connections
+              .remove({
+                params: {
+                  owner: "org",
+                  integration: IntegrationSlug.make(integration),
+                  name: ConnectionName.make("main"),
+                },
+              })
+              .pipe(Effect.ignore);
+            yield* client.openapi.removeSpec({ params: { slug: integration } }).pipe(Effect.ignore);
+          }).pipe(Effect.ignore),
+        ),
+      );
+    }),
+  ),
 );
 
 const toolkitUrl = (baseUrl: string, slug: string): string =>

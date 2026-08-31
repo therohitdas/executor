@@ -41,6 +41,7 @@ scenario(
     const prefix = `toolkits-ui-${suffix}`;
     const name = `${prefix}-created`;
     const slug = name;
+    const groupName = `${prefix}-support`;
     const hiddenPersonalIntegration = `${prefix}-personal-api`;
     const hiddenPersonalConnection = "mine";
     const seededToolkits = [
@@ -70,6 +71,12 @@ scenario(
       yield* Effect.forEach(
         listed.toolkits.filter((row) => row.slug.startsWith(prefix)),
         (toolkit) => client.toolkits.remove({ params: { toolkitId: toolkit.id } }),
+        { discard: true },
+      );
+      const groups = yield* client.toolkits.listGroups();
+      yield* Effect.forEach(
+        groups.groups.filter((group) => group.name.startsWith(prefix)),
+        (group) => client.toolkits.removeGroup({ params: { groupId: group.id } }),
         { discard: true },
       );
     }).pipe(Effect.ignore);
@@ -188,6 +195,31 @@ scenario(
           expect(await page.getByLabel("New toolkit").count()).toBe(0);
         });
 
+        await step("Restrict the toolkit to a member group with a daily limit", async () => {
+          await page
+            .getByRole("button", { name: "Manage toolkit access and usage limits" })
+            .click();
+          const dialog = page.getByRole("dialog", { name: "Access and usage limits" });
+          await dialog.waitFor();
+          await dialog.getByLabel("Group name").fill(groupName);
+          const member = dialog.getByRole("checkbox").first();
+          await member.check();
+          await dialog.getByRole("button", { name: "Create group" }).click();
+          await dialog
+            .getByLabel("Group to grant access")
+            .selectOption({ label: `${groupName} · 1 member` });
+          await dialog.getByLabel("Per day").fill("2");
+          await dialog.getByRole("button", { name: "Grant access" }).click();
+          await dialog.getByText("1 group has access.").waitFor();
+          await dialog.getByText("Restricted", { exact: true }).waitFor();
+          await dialog.press("Escape");
+          await dialog.waitFor({ state: "detached" });
+          expect(
+            await page.evaluate(() => document.activeElement?.getAttribute("aria-label")),
+          ).toBe("Manage toolkit access and usage limits");
+          await page.getByText("Restricted", { exact: true }).waitFor();
+        });
+
         await step("Cancel toolkit deletion from the confirmation modal", async () => {
           await page.getByRole("button", { name: "Delete toolkit" }).click();
           const dialog = page.getByRole("alertdialog", { name: `Delete ${name}?` });
@@ -292,6 +324,14 @@ scenario(
       expect(toolkit, "the UI-created toolkit persisted").toBeDefined();
       if (!toolkit) return;
       expect(toolkit.owner).toBe("org");
+      expect(toolkit.accessMode).toBe("restricted");
+      expect(toolkit.canUse).toBe(true);
+
+      const { grants } = yield* client.toolkits.listGrants({
+        params: { toolkitId: toolkit.id },
+      });
+      expect(grants).toHaveLength(1);
+      expect(grants[0]?.callsPerDay).toBe(2);
 
       const { policies } = yield* client.toolkits.listPolicies({
         params: { toolkitId: toolkit.id },

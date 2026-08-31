@@ -687,6 +687,48 @@ describe("createExecutor", () => {
     }),
   );
 
+  it.effect("runs invocation guards after catalog reads and before the provider call", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly address: string; readonly args: unknown }> = [];
+      let denied = false;
+      const invocationGuard = definePlugin(() => ({
+        id: "invocation-guard" as const,
+        storage: () => ({}),
+        beforeToolInvocation: ({ address, args }) =>
+          Effect.gen(function* () {
+            calls.push({ address: String(address), args });
+            if (denied) return yield* new TestPluginError({ message: "quota reached" });
+          }),
+      }))();
+      const executor = yield* makeTestExecutor({
+        plugins: [demoPlugin, invocationGuard] as const,
+      });
+      yield* executor.demo.seed();
+      yield* executor.connections.create({
+        owner: "org",
+        name: CONN,
+        integration: INTEG,
+        template: TEMPLATE,
+        from: {
+          provider: ProviderKey.make("memory"),
+          id: ProviderItemId.make("v"),
+        },
+      });
+
+      yield* executor.tools.list({ integration: INTEG, includeBlocked: true });
+      expect(calls).toEqual([]);
+
+      const out = yield* executor.execute(addr("run"), { value: 1 });
+      expect(out).toEqual({ ran: "run" });
+      expect(calls).toEqual([{ address: String(addr("run")), args: { value: 1 } }]);
+
+      denied = true;
+      const result = yield* Effect.result(executor.execute(addr("run"), { value: 2 }));
+      expect(Result.isFailure(result)).toBe(true);
+      expect(calls).toHaveLength(2);
+    }),
+  );
+
   it.effect("execute on a missing address fails with ToolNotFoundError", () =>
     Effect.gen(function* () {
       const executor = yield* makeTestExecutor({
